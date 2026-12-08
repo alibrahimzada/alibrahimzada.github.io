@@ -1,24 +1,56 @@
 #!/usr/bin/env bash
-# Refresh Google Scholar counts locally using the Ruby environment used by run.sh.
+# Refresh Google Scholar counts locally using Ruby 4 (Homebrew ruby@4).
 
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-RUBY_BIN="${RUBY_BIN:-/usr/local/Homebrew/Library/Homebrew/vendor/portable-ruby/3.1.4/bin}"
 
-if [[ ! -x "${RUBY_BIN}/ruby" ]]; then
-  echo "Ruby 3.1 not found at ${RUBY_BIN}/ruby" >&2
-  echo "Install Ruby 3.1, or set RUBY_BIN to its bin directory." >&2
+# A caller may provide RUBY_BIN as a directory containing ruby.
+RUBY_CANDIDATES=()
+if [[ -n "${RUBY_BIN:-}" ]]; then
+  RUBY_CANDIDATES+=("${RUBY_BIN}/ruby")
+fi
+if command -v brew >/dev/null 2>&1; then
+  if ruby_prefix="$(brew --prefix ruby@4 2>/dev/null)"; then
+    RUBY_CANDIDATES+=("${ruby_prefix}/bin/ruby")
+  fi
+fi
+RUBY_CANDIDATES+=(
+  /opt/homebrew/opt/ruby@4/bin/ruby
+  /usr/local/opt/ruby@4/bin/ruby
+  /opt/homebrew/opt/ruby/bin/ruby
+  /usr/local/opt/ruby/bin/ruby
+)
+if command -v ruby >/dev/null 2>&1; then
+  RUBY_CANDIDATES+=("$(command -v ruby)")
+fi
+
+RUBY=""
+for candidate in "${RUBY_CANDIDATES[@]}"; do
+  if [[ -x "$candidate" ]] && "$candidate" -e 'exit(RUBY_VERSION.split(".").first.to_i >= 4 ? 0 : 1)' 2>/dev/null; then
+    RUBY="$candidate"
+    break
+  fi
+done
+
+if [[ -z "$RUBY" ]]; then
+  echo "Ruby 4 was not found." >&2
+  echo "Install it with Homebrew (brew install ruby@4), or set RUBY_BIN to its bin directory." >&2
   exit 1
 fi
 
-export PATH="${RUBY_BIN}:${PATH}"
+export PATH="$(dirname "$RUBY"):${PATH}"
 export BUNDLE_PATH="${ROOT}/vendor/bundle"
-export RUBYOPT="${RUBYOPT:--EUTF-8}"
-
-cd "${ROOT}"
-if ! bundle check >/dev/null 2>&1; then
-  bundle install
+if [[ "${RUBYOPT:-}" != *-EUTF-8* ]]; then
+  export RUBYOPT="${RUBYOPT:+${RUBYOPT} }-EUTF-8"
 fi
 
-exec bundle exec ruby bin/update-scholar-citations "$@"
+# Run Bundler through the selected Ruby so a different Ruby's Bundler isn't used.
+BUNDLE=("$RUBY" -S bundle)
+
+cd "${ROOT}"
+if ! "${BUNDLE[@]}" check >/dev/null 2>&1; then
+  "${BUNDLE[@]}" install
+fi
+
+exec "${BUNDLE[@]}" exec ruby bin/update-scholar-citations "$@"
